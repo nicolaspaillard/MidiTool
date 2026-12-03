@@ -517,18 +517,6 @@ func midiDurationUS(m *MIDI, tempoMap []tempoPoint) (uint64, error) {
 	return duration, nil
 }
 
-func runReverse(args []string) error {
-	fs := flag.NewFlagSet("reverse", flag.ContinueOnError)
-	output := fs.String("output", "", "write to this path (one input only; default overwrites input)")
-	fs.StringVar(output, "o", "", "alias for --output")
-	inPlace := fs.Bool("in-place", false, "replace each input file (default)")
-	force := fs.Bool("force", false, "overwrite an existing separate output")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	return processMIDIInputs(fs.Args(), *output, *inPlace, *force, reverseMIDI)
-}
-
 type notePair struct {
 	onIndex  int
 	offIndex int
@@ -592,103 +580,6 @@ func noteEvent(event Event) (int, bool, bool, bool) {
 	}
 }
 
-func reverseMIDI(m *MIDI) error {
-	if m.Format == 2 {
-		return errors.New("reversing MIDI format 2 is not supported")
-	}
-	tempoMap, err := buildTempoMap(m)
-	if err != nil {
-		return err
-	}
-	var duration uint64
-	for _, track := range m.Tracks {
-		if track.EndTick > duration {
-			duration = track.EndTick
-		}
-		for _, event := range track.Events {
-			if event.Tick > duration {
-				duration = event.Tick
-			}
-		}
-	}
-	if len(m.Tracks) == 0 {
-		return errors.New("MIDI contains no tracks")
-	}
-	reversedTempo := []Event{{Tick: 0, Status: 0xff, MetaType: 0x51, Data: tempoBytes(tempoAtTick(tempoMap, duration)), Order: -100000}}
-	for i := 1; i < len(tempoMap); i++ {
-		point := tempoMap[i]
-		if point.Tick > duration {
-			continue
-		}
-		reversedTempo = append(reversedTempo, Event{
-			Tick:     duration - point.Tick,
-			Status:   0xff,
-			MetaType: 0x51,
-			Data:     tempoBytes(tempoMap[i-1].Tempo),
-			Order:    -99999 + i,
-		})
-	}
-	for ti := range m.Tracks {
-		track := &m.Tracks[ti]
-		pairs, matched, unmatchedOns, unmatchedOffs := analyzeNotes(*track)
-		var events []Event
-		for _, pair := range pairs {
-			on := track.Events[pair.onIndex]
-			off := track.Events[pair.offIndex]
-			if off.Tick < on.Tick {
-				continue
-			}
-			events = append(events,
-				Event{Tick: duration - off.Tick, Status: byte(0x90 | (on.Status & 0x0f)), Data: []byte{on.Data[0], on.Data[1]}, Order: -off.Order},
-				Event{Tick: duration - on.Tick, Status: byte(0x80 | (on.Status & 0x0f)), Data: []byte{on.Data[0], off.Data[1]}, Order: -on.Order},
-			)
-		}
-		for _, onIndex := range unmatchedOns {
-			on := track.Events[onIndex]
-			end := track.EndTick
-			if end < on.Tick {
-				end = on.Tick
-			}
-			events = append(events,
-				Event{Tick: duration - end, Status: byte(0x90 | (on.Status & 0x0f)), Data: []byte{on.Data[0], on.Data[1]}, Order: -on.Order},
-				Event{Tick: duration - on.Tick, Status: byte(0x80 | (on.Status & 0x0f)), Data: []byte{on.Data[0], 0}, Order: -on.Order + 1},
-			)
-		}
-		for _, offIndex := range unmatchedOffs {
-			off := track.Events[offIndex]
-			copyEvent := cloneEvent(off)
-			copyEvent.Tick = duration - off.Tick
-			copyEvent.Order = -off.Order
-			events = append(events, copyEvent)
-		}
-		for i, event := range track.Events {
-			if matched[i] {
-				continue
-			}
-			if _, isOn, isOff, ok := noteEvent(event); ok && (isOn || isOff) {
-				continue
-			}
-			if event.Status == 0xff && event.MetaType == 0x51 {
-				continue
-			}
-			copyEvent := cloneEvent(event)
-			copyEvent.Tick = duration - event.Tick
-			copyEvent.Order = -event.Order
-			if event.Status == 0xff && event.MetaType == 0x03 {
-				copyEvent.Tick = 0
-				copyEvent.Order = -100000 + event.Order
-			}
-			events = append(events, copyEvent)
-		}
-		if ti == 0 {
-			events = append(events, reversedTempo...)
-		}
-		track.Events = events
-		track.EndTick = duration
-	}
-	return nil
-}
-
 func noteOnIndices(track Track) []int {
 	var result []int
 	for i, event := range track.Events {
@@ -707,14 +598,6 @@ func cloneEvent(event Event) Event {
 
 func tempoBytes(tempo uint32) []byte {
 	return []byte{byte(tempo >> 16), byte(tempo >> 8), byte(tempo)}
-}
-
-func tempoAtTick(points []tempoPoint, tick uint64) uint32 {
-	index := sort.Search(len(points), func(i int) bool { return points[i].Tick > tick }) - 1
-	if index < 0 {
-		return defaultTempo
-	}
-	return points[index].Tempo
 }
 
 func runVolume(args []string) error {

@@ -26,7 +26,9 @@ Input paths may be quoted and may include wildcards such as `".\Midis\*.mid"`.
 | `fix`       | Validate and rewrite MIDI; extract MIDI from RMID             |
 | `trim`      | Remove trailing time after the last event                     |
 | `fade`      | Fade a MIDI song in or out by scaling note velocities         |
-| `reverse`   | Reverse note timing and timed events                          |
+| `split`     | Move selected notes to another MIDI channel                  |
+| `program`   | Set General MIDI programs by channel                          |
+| `notes`    | List note pitches, timing, channels, and velocities            |
 | `volume`    | Normalize CC7 channel volume                                  |
 | `clean`     | Remove empty tracks                                           |
 
@@ -133,26 +135,101 @@ The output cannot be one of the inputs. Use `--force` to replace an existing med
 
 Use `-o` / `--output` to write to a separate path (one input only); add `--force` if it already exists.
 
-## Trim, fade, reverse, and normalize volume
+## Trim trailing time
 
-These commands replace their input by default. Use `-o` / `--output` to preserve the input and write to a separate path (one input only); use `--force` if that path already exists.
+`trim` removes trailing time after the last MIDI event and shortens the track end. It does not alter notes or their timing.
 
 ```powershell
-# Remove trailing time after the last MIDI event
+# Replace Song.mid
 .\MidiTool.exe trim ".\Midis\Song.mid"
 
-# Fade in over the first 4 seconds, or fade out over the final 4 seconds
-.\MidiTool.exe fade --direction in --duration 4 ".\Midis\Song.mid"
-.\MidiTool.exe fade --direction out --duration 4 ".\Midis\Song.mid"
-
-# Reverse note timing and timed events
-.\MidiTool.exe reverse ".\Midis\Song.mid"
-
-# Scale CC7 volume so its peak reaches 127
-.\MidiTool.exe volume --target 127 ".\Midis\Song.mid"
+# Preserve the input in a separate file
+.\MidiTool.exe trim -o ".\Midis\Song.trimmed.mid" ".\Midis\Song.mid"
 ```
 
-`trim` removes trailing time after the last event. `fade` scales note-on velocities; it changes MIDI data, not rendered audio. `--direction` is `in` or `out` (default `out`) and `--duration` is required in seconds. `reverse` reverses note timing and timed events while keeping track names at the start. `volume --target` accepts 0–127 (default 127); it normalizes CC7 values to the peak target and adds initial CC7 values for channels that need them. Cut, fade, and reverse do not support format 2 MIDI.
+With no output option, `trim` overwrites each input. `-o` / `--output` requires one input; use `--force` if the separate output already exists. `--in-place` explicitly selects replacement.
+
+## Fade note velocities
+
+`fade` scales note-on velocities near the beginning or end of a song. It edits MIDI data, not rendered audio or channel volume.
+
+```powershell
+# Fade in over the first 4 seconds
+.\MidiTool.exe fade --direction in --duration 4 ".\Midis\Song.mid"
+
+# Fade out over the final 4 seconds
+.\MidiTool.exe fade --direction out --duration 4 ".\Midis\Song.mid"
+
+# Preserve the source MIDI
+.\MidiTool.exe fade --direction out --duration 4 -o ".\Midis\Song.fade.mid" ".\Midis\Song.mid"
+```
+
+`--direction` accepts `in` or `out` and defaults to `out`. `--duration` is required and must be greater than zero seconds. The command overwrites inputs by default; `-o` / `--output` requires one input, and `--force` replaces an existing separate output. Format 2 MIDI is not supported.
+
+## Normalize channel volume
+
+`volume` scales existing CC7 channel-volume values so the highest value reaches the target, and adds an initial CC7 value for channels that need one.
+
+```powershell
+# Normalize the peak channel volume to 127
+.\MidiTool.exe volume --target 127 ".\Midis\Song.mid"
+
+# Preserve the input
+.\MidiTool.exe volume --target 100 -o ".\Midis\Song.volume.mid" ".\Midis\Song.mid"
+```
+
+`--target` accepts 0–127 and defaults to 127. The command overwrites inputs by default; `-o` / `--output` requires one input. Use `--force` to replace an existing separate output, or `--in-place` to explicitly replace the input.
+
+## Set General MIDI programs by channel
+
+`program` sets instrument programs on existing MIDI channels. Program numbers use General MIDI's zero-based numbering (0–127); for example, program 25 is Acoustic Guitar (steel). Run `MidiTool.exe program --help` to see the complete instrument list. Existing program-change events on selected channels are updated, and the command ensures an initial program change in the first track at tick zero. Every selected channel must exist in the file.
+
+```powershell
+# Set channels 2-9 and 11 to Steel String Guitar; replace the input
+.\MidiTool.exe program --map 2=25,3=25,4=25,5=25,6=25,7=25,8=25,9=25,11=25 ".\Midis\Song.mid"
+
+# Preserve the input in a separate file
+.\MidiTool.exe program --map 2=25,3=25 -o ".\Midis\Song.guitar.mid" ".\Midis\Song.mid"
+```
+
+`--map` accepts comma-separated `channel=program` entries and channel numbers 1–16. With no output option, the command replaces each input; `-o` / `--output` requires one input. Use `--force` to replace an existing separate output or `--in-place` to explicitly replace the input. Wildcard input paths are supported.
+
+## Split notes to another channel
+
+```powershell
+# Follow a continuous voice even when higher harmony notes enter
+.\MidiTool.exe split --from-channel 1 --to-channel 2 --voice-leading ".\Midis\Song.mid"
+
+# Move notes from C4 through C6 (MIDI pitches 60–84)
+.\MidiTool.exe split --from-channel 1 --to-channel 2 --pitch-range 60-84 ".\Midis\Song.mid"
+
+# Move notes in a range, excluding a subrange
+.\MidiTool.exe split --from-channel 1 --to-channel 2 --pitch-range 49-66 --exclude-pitch-range 52-52,56-57 ".\Midis\Song.mid"
+
+# Apply a pitch selection only to notes starting in a time interval
+.\MidiTool.exe split --from-channel 1 --to-channel 2 --pitch-range 56-57 --time-range 20.87-65.1 ".\Midis\Song.mid"
+
+# Move every note outside A2 (MIDI pitch 45)
+.\MidiTool.exe split --from-channel 1 --to-channel 2 --exclude-pitch-range 45-45 ".\Midis\Song.mid"
+```
+
+`split` moves selected note-on events and their matching note-off events from one MIDI channel to another. It leaves other events, such as controllers and program changes, on the source channel. `--voice-leading` follows one line by note timing and pitch continuity, seeded from the highest note in the opening two bars. `--pitch-range` selects one inclusive MIDI pitch range (0–127); `--exclude-pitch-range` accepts one or more comma-separated ranges and can be combined with `--pitch-range` to remove those notes from the selection. When used alone, `--exclude-pitch-range` moves every note outside the specified range or ranges. `--time-range` further limits the selection to note-on times in an inclusive seconds range, using the MIDI tempo map. Voice-leading is heuristic and may need a pitch range or manual review for unusual arrangements.
+
+The source and destination channels must be different. The destination must be unused unless `--merge` explicitly allows combining the selected notes with an existing channel. The input is overwritten by default; use `-o` / `--output` to preserve it, and `--force` to replace an existing separate output. Splitting notes does not move channel volume, program, or effect settings; configure the destination channel as needed in the target application.
+
+## Read MIDI notes
+
+`notes` lists note events with readable pitch names, MIDI numbers, channel, velocity, start time, and duration. Use `--summary` to count notes by channel and pitch instead of printing every note.
+
+```powershell
+# Print each note in the MIDI
+.\MidiTool.exe notes ".\Midis\Song.mid"
+
+# Summarize note counts by channel and pitch
+.\MidiTool.exe notes --summary ".\Midis\Song.mid"
+```
+
+Pitch names use the common convention where MIDI note 60 is C4. The command only reads the input file.
 
 ## Remove empty tracks
 

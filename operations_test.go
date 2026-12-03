@@ -146,46 +146,6 @@ func TestFadeMIDIInAndOut(t *testing.T) {
 	}
 }
 
-func TestReverseMIDIReversesNoteSpanAndTempo(t *testing.T) {
-	m := &MIDI{
-		Format:   0,
-		Division: 480,
-		Tracks: []Track{{Events: []Event{
-			{Tick: 0, Status: 0xff, MetaType: 0x51, Data: []byte{7, 0xa1, 0x20}, Order: 0},
-			{Tick: 100, Status: 0x90, Data: []byte{60, 91}, Order: 1},
-			{Tick: 200, Status: 0x80, Data: []byte{60, 17}, Order: 2},
-			{Tick: 200, Status: 0xff, MetaType: 0x51, Data: []byte{0x0f, 0x42, 0x40}, Order: 3},
-		}, EndTick: 400}},
-	}
-	if err := reverseMIDI(m); err != nil {
-		t.Fatal(err)
-	}
-	var noteOn, noteOff uint64
-	var startTempo, reverseTempo uint32
-	for _, event := range m.Tracks[0].Events {
-		if event.Status&0xf0 == 0x90 && event.Data[1] > 0 {
-			noteOn = event.Tick
-		}
-		if event.Status&0xf0 == 0x80 {
-			noteOff = event.Tick
-		}
-		if event.Status == 0xff && event.MetaType == 0x51 {
-			tempo := uint32(event.Data[0])<<16 | uint32(event.Data[1])<<8 | uint32(event.Data[2])
-			if event.Tick == 0 {
-				startTempo = tempo
-			} else {
-				reverseTempo = tempo
-			}
-		}
-	}
-	if noteOn != 200 || noteOff != 300 {
-		t.Fatalf("reversed note span = %d-%d, want 200-300", noteOn, noteOff)
-	}
-	if startTempo != 1_000_000 || reverseTempo != 500_000 {
-		t.Fatalf("reversed tempo map = %d then %d, want 1000000 then 500000", startTempo, reverseTempo)
-	}
-}
-
 func TestCutMIDIClipsNotesCrossingBoundaries(t *testing.T) {
 	m := &MIDI{
 		Format:   0,

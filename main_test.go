@@ -94,6 +94,17 @@ func TestLegacyCommandNamesAreNotAliases(t *testing.T) {
 	}
 }
 
+func TestRemovedCommandsAreUnavailable(t *testing.T) {
+	for _, name := range []string{"decay", "reverse"} {
+		t.Run(name, func(t *testing.T) {
+			err := run([]string{name})
+			if err == nil || !strings.Contains(err.Error(), "unknown command") {
+				t.Fatalf("run(%q) error = %v, want unknown command", name, err)
+			}
+		})
+	}
+}
+
 func TestTransposeOverwritesInputByDefault(t *testing.T) {
 	input := writeTestMIDIWithNotes(t, filepath.Join(t.TempDir(), "song.mid"))
 	if err := run([]string{"transpose", "--velocity-scale", "200", input}); err != nil {
@@ -253,7 +264,7 @@ func TestCleanOverwritesByDefaultAndSupportsSeparateOutput(t *testing.T) {
 func TestSimpleCommandNamesAreRecognized(t *testing.T) {
 	commandNames := []string{
 		"edit", "transpose", "cut", "medley", "fix",
-		"trim", "fade", "reverse", "volume", "clean",
+		"trim", "fade", "volume", "clean",
 	}
 	for _, name := range commandNames {
 		t.Run(name, func(t *testing.T) {
